@@ -52,10 +52,6 @@ try:
 except ImportError:
     pass
 
-try:
-    import openpyxl
-
-# --- Internal bot auth header (added for Cloudflare Bot Fight Mode allowlist) ---
 INTERNAL_BOT_KEY = os.environ.get("INTERNAL_BOT_KEY", "")
 if INTERNAL_BOT_KEY:
     _wp_host_hint = os.environ.get("WP_BASE_URL", "").split("//")[-1].split("/")[0]
@@ -68,6 +64,10 @@ if INTERNAL_BOT_KEY:
         return _orig_session_request(self, method, url, *args, **kwargs)
     requests.Session.request = _internal_auth_patched_request
     _XLSX_AVAILABLE = True
+try:
+    import openpyxl
+
+# --- Internal bot auth header (added for Cloudflare Bot Fight Mode allowlist) ---
 except ImportError:
     _XLSX_AVAILABLE = False
 
