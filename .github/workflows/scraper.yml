@@ -66,6 +66,7 @@ jobs:
         with:
           name: nepal-jobs-output-${{ github.run_number }}
           path: |
+            jobs.csv
             jobs_output.xlsx
             processed_jobs.csv
             flagged_no_apply.csv
