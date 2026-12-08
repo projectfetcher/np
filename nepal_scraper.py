@@ -1630,6 +1630,20 @@ EXCEL_HEADERS = [
 ]
 
 def _save_excel(jobs):
+
+    import csv
+
+    columns = ['Job Title', 'Job Type', 'Job Qualifications', 'Job Experience', 'Job Location', 'Job Field', 'Date Posted', 'Deadline', 'Job Description', 'Application', 'Company URL', 'Company Name', 'Company Logo', 'Company Industry', 'Company Founded', 'Company Type', 'Company Website', 'Company Address', 'Company Details', 'Job URL', 'Estimated Deadline', 'Salary Range']
+    keys = ['jobTitle', 'jobType', 'jobQualifications', 'jobExperience', 'jobLocation', 'jobField', 'datePosted', 'deadline', 'jobDescription', 'application', 'companyUrl', 'companyName', 'companyLogo', 'companyIndustry', 'companyFounded', 'companyType', 'companyWebsite', 'companyAddress', 'companyDetails', 'jobUrl', 'estimatedDeadline', 'salaryRange']
+    with open("jobs.csv", "w", newline="", encoding="utf-8") as output:
+        writer = csv.writer(output)
+        writer.writerow(columns)
+        for job in jobs:
+            record = dict(job)
+            record["jobExperience"] = record.get("jobExperience") or record.get("experience", "")
+            record["jobQualifications"] = record.get("jobQualifications") or record.get("education", "")
+            record["salaryRange"] = record.get("salaryRange") or record.get("salary", "")
+            writer.writerow(record.get(key, "") for key in keys)
     if not _XLSX_AVAILABLE:
         log_.warning("openpyxl not installed — skipping Excel export")
         return
