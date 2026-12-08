@@ -724,6 +724,8 @@ def load_processed_ids():
     try:
         with open(PROCESSED_IDS_FILE, newline="", encoding="utf-8") as f:
             for row in csv.DictReader(f):
+                if row.get("Status", "").split("|", 1)[0] != "posted":
+                    continue
                 if row.get("Job ID"):  ids.add(row["Job ID"].strip())
                 if row.get("Job URL"): urls.add(row["Job URL"].strip())
     except Exception as e:
