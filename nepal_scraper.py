@@ -128,6 +128,20 @@ _GENERIC_MAIL_HOSTS = {
     "mail.com", "ymail.com", "aol.com",
 }
 
+
+
+def application_markup(value):
+    from html import escape
+
+    value = str(value or "").strip()
+    if re.fullmatch(r"[\w.+%\-]+@[\w.\-]+\.[A-Za-z]{2,}", value):
+        target, label = f"mailto:{value}", "Email your application"
+    elif re.fullmatch(r"https?://[^\s/]+(?:/[^\s]*)?", value):
+        target, label = value, "Open the application page"
+    else:
+        return ""
+    return f'<p><strong>How to apply</strong><br><a href="{escape(target, quote=True)}">{label}</a></p>'
+
 def _is_generic_mail_href(href):
     """Return True when href points to a webmail homepage, not an apply portal."""
     try:
@@ -1559,7 +1573,7 @@ def post_job_to_wordpress(job):
 
     payload = {
         "title":          title,
-        "content":        content,
+        "content":        content + application_markup(application),
         "slug":           slug,
         "status":         "publish",
         "featured_media": attachment_id or 0,
