@@ -53,19 +53,9 @@ except ImportError:
     pass
 
 INTERNAL_BOT_KEY = os.environ.get("INTERNAL_BOT_KEY", "")
-if INTERNAL_BOT_KEY:
-    _wp_host_hint = os.environ.get("WP_BASE_URL", "").split("//")[-1].split("/")[0]
-    _orig_session_request = requests.Session.request
-    def _internal_auth_patched_request(self, method, url, *args, **kwargs):
-        if not _wp_host_hint or _wp_host_hint in str(url):
-            headers = dict(kwargs.get("headers") or {})
-            headers.setdefault("X-Internal-Auth", INTERNAL_BOT_KEY)
-            kwargs["headers"] = headers
-        return _orig_session_request(self, method, url, *args, **kwargs)
-    requests.Session.request = _internal_auth_patched_request
-    _XLSX_AVAILABLE = True
 try:
     import openpyxl
+    _XLSX_AVAILABLE = True
 
 # --- Internal bot auth header (added for Cloudflare Bot Fight Mode allowlist) ---
 except ImportError:
@@ -109,7 +99,7 @@ WP_URL      = os.environ.get("WP_BASE_URL", "").rstrip("/")
 WP_USER     = os.environ.get("WP_USERNAME", "")
 WP_PASSWORD = os.environ.get("WP_APP_PASSWORD", "")
 WP_BASE      = WP_URL
-WP_API_BASE      = f"{WP_BASE}/wp-json/wp/v2"
+WP_API_BASE      = WP_BASE if WP_BASE.endswith("/wp-json/wp/v2") else f"{WP_BASE}/wp-json/wp/v2"
 WP_JOBS_URL      = f"{WP_API_BASE}/job-listings"   # WP Job Manager custom post type
 WP_MEDIA_URL     = f"{WP_API_BASE}/media"
 WP_TAX_TYPE_URL  = f"{WP_API_BASE}/job_listing_type"    # employment type taxonomy
@@ -1276,7 +1266,7 @@ def process_job(raw_job, processed_ids, processed_urls, seen_content):
     if apply_url:
         try:
             parts = urlsplit(apply_url)
-            if parts.scheme and parts.netloc and "jobsnepal.com" not in parts.netloc:
+            if parts.scheme and parts.netloc and not parts.netloc.endswith(("jobsnepal.com", "merojob.com")):
                 company_website = f"{parts.scheme}://{parts.netloc}"
         except Exception:
             pass
@@ -1363,15 +1353,18 @@ def print_job_verbose(index, job):
 
 def _wp_auth_headers():
     token = base64.b64encode(f"{WP_USER}:{WP_PASSWORD}".encode()).decode()
-    return {"Authorization": f"Basic {token}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"}
+    headers = {"Authorization": f"Basic {token}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"}
+    if INTERNAL_BOT_KEY:
+        headers["X-Internal-Auth"] = INTERNAL_BOT_KEY
+    return headers
 
 def _wp_get(path, params=None):
     return requests.get(path, params=params, headers=_wp_auth_headers(),
-                        auth=(WP_USER, WP_PASSWORD), timeout=15, verify=False)
+                        auth=(WP_USER, WP_PASSWORD), timeout=15, allow_redirects=False)
 
 def _wp_post(path, json_data):
     return requests.post(path, json=json_data, headers=_wp_auth_headers(),
-                         auth=(WP_USER, WP_PASSWORD), timeout=20, verify=False)
+                         auth=(WP_USER, WP_PASSWORD), timeout=20, allow_redirects=False)
 
 def _wp_json(r, context=""):
     if not r.content:
@@ -1388,10 +1381,8 @@ def probe_wp_api():
     Auto-discover the correct WP REST API base URL and verify the
     job-listings endpoint is reachable (requires WP Job Manager plugin).
     """
-    root_domain = re.sub(r"^(https?://)[^.]+\.", r"\1", WP_BASE)
     candidates = list(dict.fromkeys(filter(None, [
         WP_API_BASE,
-        f"{root_domain.rstrip('/')}/wp-json/wp/v2",
         f"{WP_BASE.rstrip('/')}/?rest_route=/wp/v2",
     ])))
     for base in candidates:
@@ -1400,7 +1391,7 @@ def probe_wp_api():
             r = requests.get(test_url, params={"per_page": 1},
                              headers=_wp_auth_headers(),
                              auth=(WP_USER, WP_PASSWORD),
-                             timeout=10, verify=False)
+                             timeout=10, allow_redirects=False)
             if r.status_code in (200, 401):
                 log_.info(f"✅ WP job-listings endpoint reachable: {base} [{r.status_code}]")
                 return base
@@ -1539,7 +1530,7 @@ def post_job_to_wordpress(job):
                         "Content-Disposition": f'attachment; filename="{fn}"',
                         "Content-Type": ct}
                 up_r = requests.post(WP_MEDIA_URL, headers=up_h, data=img_r.content,
-                                     auth=(WP_USER, WP_PASSWORD), timeout=20, verify=False)
+                                     auth=(WP_USER, WP_PASSWORD), timeout=20, allow_redirects=False)
                 if up_r.status_code in (200, 201):
                     up_data = _wp_json(up_r, "media upload")
                     if up_data:
@@ -1605,7 +1596,7 @@ def post_job_to_wordpress(job):
     for attempt in range(3):
         try:
             r = requests.post(WP_JOBS_URL, json=payload, headers=h,
-                              auth=(WP_USER, WP_PASSWORD), timeout=20, verify=False)
+                              auth=(WP_USER, WP_PASSWORD), timeout=20, allow_redirects=False)
             r.raise_for_status()
             post = _wp_json(r, f"create post '{title}'")
             if not post:
@@ -1696,6 +1687,66 @@ def _save_excel(jobs):
 #  MAIN
 # =============================================================================
 
+MEROJOB_URL = "https://merojob.com"
+
+
+def collect_merojob_urls(processed_urls):
+    soup = get_soup(MEROJOB_URL)
+    if soup is None:
+        return []
+    urls = {}
+    for anchor in soup.select('.bg-card li.text-blue-900 a[href^="/"]'):
+        link = urlsplit(urljoin(MEROJOB_URL, anchor["href"]))
+        if link.netloc != urlsplit(MEROJOB_URL).netloc or link.path.count("/") != 1:
+            continue
+        url = MEROJOB_URL + link.path.rstrip("/") + "/"
+        if url not in processed_urls and anchor.get_text(strip=True):
+            urls[url] = {"job_url": url, "source": "merojob"}
+    return list(urls.values())[:16]
+
+
+def parse_merojob_page(hint):
+    url = hint["job_url"]
+    soup = get_soup(url)
+    if soup is None:
+        return {}
+    for script in soup.select('script[type="application/ld+json"]'):
+        try:
+            job = json.loads(script.get_text())
+        except ValueError:
+            continue
+        if isinstance(job, dict) and job.get("@type") == "JobPosting":
+            break
+    else:
+        return {}
+    deadline = (job.get("validThrough") or "")[:10]
+    if deadline and deadline < datetime.now().date().isoformat():
+        return {}
+    title = job.get("title") or ""
+    desc = BeautifulSoup(job.get("description") or "", "html.parser").get_text("\n", strip=True)
+    if not title or not desc:
+        return {}
+    company = job.get("hiringOrganization") or {}
+    address = (job.get("jobLocation") or {}).get("address") or {}
+    employment = job.get("employmentType") or []
+    if isinstance(employment, str):
+        employment = [employment]
+    experience = (job.get("experienceRequirements") or {}).get("monthsOfExperience")
+    return {
+        "title": title,
+        "description": desc,
+        "job_url": url,
+        "apply_url": url,
+        "job_type": ", ".join(employment).replace("_", " ").title(),
+        "location": address.get("addressLocality") or "Nepal",
+        "experience": f"{experience} months" if experience is not None else "",
+        "posted_date": (job.get("datePosted") or "")[:10],
+        "deadline": deadline,
+        "company_name": company.get("name") or "",
+        "company_logo": company.get("logo") or "",
+    }
+
+
 def main():
     # Must be declared before any read or write of these module-level variables
     global WP_API_BASE, WP_JOBS_URL, WP_MEDIA_URL, WP_TAX_TYPE_URL, WP_TAX_TAG_URL, WP_TAX_CAT_URL
@@ -1735,8 +1786,9 @@ def main():
     print(f"  Tracker loaded: {len(processed_ids)} previously processed job IDs\n")
 
     # Collect all URLs (with early-stop pagination)
-    hints = collect_job_urls(processed_urls)
+    hints = collect_merojob_urls(processed_urls) + collect_job_urls(processed_urls)
     if not hints:
+        _save_excel([])
         print(C_RED("  No URLs collected — exiting."))
         return
 
@@ -1757,7 +1809,9 @@ def main():
 
         log(f"\nScraping [{i}/{len(hints)}]: {job_url}")
         try:
-            raw_job = parse_job_page(hint)
+            raw_job = parse_merojob_page(hint) if hint.get("source") == "merojob" else parse_job_page(hint)
+            if not raw_job:
+                continue
         except Exception as e:
             errors += 1
             log(C_RED(f"  ERROR scraping {job_url}: {e}"))
