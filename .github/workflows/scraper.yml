@@ -1,10 +1,6 @@
 name: Nepal Jobs Scraper
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/scraper.yml
   schedule:
     - cron: '9 16 * * *'   # every 3 hours
   workflow_dispatch:
