@@ -82,3 +82,23 @@ jobs:
           git add processed_jobs.csv flagged_no_apply.csv
           git diff --cached --quiet || git commit -m "chore: update Nepal dedup tracker [skip ci]"
           git push
+
+      - name: Publish public job feed for Gmail add-on
+        if: success()
+        run: |
+          python - <<'PY'
+          import csv, pathlib, shutil
+          source = pathlib.Path('jobs.csv')
+          if source.exists():
+              with source.open(encoding='utf-8-sig', newline='') as fp:
+                  rows = csv.DictReader(fp)
+                  if 'Job Title' in (rows.fieldnames or []) and any((r.get('Job Title') or '').strip() for r in rows):
+                      shutil.copyfile(source, 'posted_jobs.csv')
+          PY
+          if [ -f posted_jobs.csv ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add -f posted_jobs.csv
+            git diff --cached --quiet || git commit -m "Publish country jobs feed [skip ci]"
+            git push
+          fi
